@@ -1,0 +1,12 @@
+{
+  "name": "texas-holdem-3d-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "3D 4-Player Texas Hold'em Poker (Pure Node.js + WebSocket, zero native binaries)",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
