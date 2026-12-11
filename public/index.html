@@ -806,7 +806,7 @@
     // 4 seat positions in 3D world space:
     // 0 = Human (Bottom/South), 1 = Left (West), 2 = Top (North), 3 = Right (East)
     const SEAT_WORLD = [
-      { pos: new THREE.Vector3(0, 0.35, 3.85), cardBase: new THREE.Vector3(0, 0.25, 2.75), chipPos: new THREE.Vector3(-1.7, 0.22, 2.55), betPos: new THREE.Vector3(0, 0.22, 1.72), hudPos: new THREE.Vector3(0, 0.6, 4.45), rotY: 0 },
+      { pos: new THREE.Vector3(0, 0.35, 3.92), cardBase: new THREE.Vector3(0, 0.25, 2.56), chipPos: new THREE.Vector3(-1.82, 0.22, 2.55), betPos: new THREE.Vector3(0, 0.22, 1.72), hudPos: new THREE.Vector3(0, 0.6, 4.45), rotY: 0 },
       { pos: new THREE.Vector3(-5.85, 0.35, 0.0), cardBase: new THREE.Vector3(-4.05, 0.25, 0.0), chipPos: new THREE.Vector3(-3.9, 0.22, 1.35), betPos: new THREE.Vector3(-2.45, 0.22, 0.0), hudPos: new THREE.Vector3(-5.35, 0.8, 0.0), rotY: Math.PI / 2 },
       { pos: new THREE.Vector3(0, 0.35, -3.75), cardBase: new THREE.Vector3(0, 0.25, -2.55), chipPos: new THREE.Vector3(1.65, 0.22, -2.45), betPos: new THREE.Vector3(0, 0.22, -1.62), hudPos: new THREE.Vector3(0, 0.85, -3.75), rotY: Math.PI },
       { pos: new THREE.Vector3(5.85, 0.35, 0.0), cardBase: new THREE.Vector3(4.05, 0.25, 0.0), chipPos: new THREE.Vector3(3.9, 0.22, -1.35), betPos: new THREE.Vector3(2.45, 0.22, 0.0), hudPos: new THREE.Vector3(5.35, 0.8, 0.0), rotY: -Math.PI / 2 }
@@ -816,35 +816,45 @@
       const c = document.createElement('canvas');
       c.width = 1024; c.height = 512;
       const g = c.getContext('2d');
-      const grad = g.createRadialGradient(512, 256, 40, 512, 256, 520);
-      grad.addColorStop(0, '#146c43');
-      grad.addColorStop(0.65, '#0d4f31');
-      grad.addColorStop(1, '#072e1c');
+      const grad = g.createRadialGradient(512, 256, 30, 512, 256, 540);
+      grad.addColorStop(0, '#12633c');
+      grad.addColorStop(0.58, '#0b4429');
+      grad.addColorStop(1, '#052214');
       g.fillStyle = grad;
       g.fillRect(0, 0, 1024, 512);
 
-      // Subtle felt grain
-      g.fillStyle = 'rgba(255,255,255,0.025)';
-      for (let i = 0; i < 6500; i++) {
+      // Woven casino baize micro-texture
+      g.fillStyle = 'rgba(255,255,255,0.022)';
+      for (let i = 0; i < 8500; i++) {
+        g.fillRect(Math.random() * 1024, Math.random() * 512, 2, 2);
+      }
+      g.fillStyle = 'rgba(0,0,0,0.04)';
+      for (let i = 0; i < 4000; i++) {
         g.fillRect(Math.random() * 1024, Math.random() * 512, 2, 2);
       }
 
-      // Golden inner oval betting line
-      g.strokeStyle = 'rgba(245, 197, 66, 0.32)';
-      g.lineWidth = 4;
+      // Double golden inner oval betting line
+      g.strokeStyle = 'rgba(245, 197, 66, 0.36)';
+      g.lineWidth = 3.5;
       g.beginPath();
-      g.ellipse(512, 256, 390, 165, 0, 0, Math.PI * 2);
+      g.ellipse(512, 256, 386, 162, 0, 0, Math.PI * 2);
+      g.stroke();
+
+      g.strokeStyle = 'rgba(245, 197, 66, 0.14)';
+      g.lineWidth = 1.5;
+      g.beginPath();
+      g.ellipse(512, 256, 376, 154, 0, 0, Math.PI * 2);
       g.stroke();
 
       // Subtle center watermark
-      g.fillStyle = 'rgba(245, 197, 66, 0.14)';
-      g.font = 'bold 34px Inter, sans-serif';
+      g.fillStyle = 'rgba(245, 197, 66, 0.13)';
+      g.font = '700 30px Georgia, serif';
       g.textAlign = 'center';
       g.textBaseline = 'middle';
       g.fillText('TEXAS HOLD\'EM · 3D', 512, 256);
 
       const tex = new THREE.CanvasTexture(c);
-      tex.anisotropy = 4;
+      tex.anisotropy = 8;
       return tex;
     }
 
@@ -1094,61 +1104,96 @@
     function buildTable() {
       tableGroup = new THREE.Group();
 
-      // Floor / dark room plane
-      const floorGeo = new THREE.PlaneGeometry(50, 50);
-      const floorMat = new THREE.MeshStandardMaterial({ color: 0x070d12, roughness: 0.9, metalness: 0.1 });
+      // Floor / dark room plane with subtle reflection
+      const floorGeo = new THREE.PlaneGeometry(54, 54);
+      const floorMat = new THREE.MeshStandardMaterial({ color: 0x05090e, roughness: 0.85, metalness: 0.15 });
       const floor = new THREE.Mesh(floorGeo, floorMat);
       floor.rotation.x = -Math.PI / 2;
       floor.position.y = -2.0;
+      floor.receiveShadow = true;
       tableGroup.add(floor);
 
-      // Pedestal base
-      const pedGeo = new THREE.CylinderGeometry(2.2, 2.7, 2.0, 32);
-      const pedMat = new THREE.MeshStandardMaterial({ color: 0x1b110c, roughness: 0.65, metalness: 0.25 });
+      // Sculpted pedestal base & brass collar
+      const pedGeo = new THREE.CylinderGeometry(2.1, 2.85, 2.0, 36);
+      const pedMat = new THREE.MeshStandardMaterial({ color: 0x140b08, roughness: 0.55, metalness: 0.25 });
       const ped = new THREE.Mesh(pedGeo, pedMat);
       ped.position.y = -1.0;
       ped.scale.set(1.5, 1, 0.9);
       tableGroup.add(ped);
 
-      // Oval table felt surface (scaled cylinder)
-      const feltGeo = new THREE.CylinderGeometry(4.65, 4.65, 0.28, 64);
+      // Mahogany wood under-apron & racetrack deck
+      const woodGeo = new THREE.CylinderGeometry(4.85, 4.78, 0.26, 72);
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x3a1c10, roughness: 0.34, metalness: 0.12 });
+      const woodDeck = new THREE.Mesh(woodGeo, woodMat);
+      woodDeck.scale.set(1.32, 1, 0.82);
+      woodDeck.position.y = -0.02;
+      woodDeck.receiveShadow = true;
+      tableGroup.add(woodDeck);
+
+      // Oval table felt surface (elevated slightly inside the wood racetrack)
+      const feltGeo = new THREE.CylinderGeometry(4.42, 4.42, 0.28, 72);
       const feltTex = makeFeltTexture();
-      const feltTopMat = new THREE.MeshStandardMaterial({ map: feltTex, roughness: 0.85, metalness: 0.05 });
-      const feltSideMat = new THREE.MeshStandardMaterial({ color: 0x0a3622, roughness: 0.9 });
+      const feltTopMat = new THREE.MeshStandardMaterial({ map: feltTex, roughness: 0.92, metalness: 0.02 });
+      const feltSideMat = new THREE.MeshStandardMaterial({ color: 0x062415, roughness: 0.95 });
       const feltMesh = new THREE.Mesh(feltGeo, [feltSideMat, feltTopMat, feltSideMat]);
       feltMesh.scale.set(1.32, 1, 0.82);
-      feltMesh.position.y = 0.0;
+      feltMesh.position.y = 0.01;
       feltMesh.receiveShadow = true;
       tableGroup.add(feltMesh);
 
-      // Outer wooden / padded leather rail (torus scaled to oval)
-      const railGeo = new THREE.TorusGeometry(4.85, 0.36, 20, 72);
-      const railMat = new THREE.MeshStandardMaterial({ color: 0x2a140c, roughness: 0.42, metalness: 0.18 });
+      // Outer padded espresso leather armrest rail
+      const railGeo = new THREE.TorusGeometry(4.94, 0.38, 24, 80);
+      const railMat = new THREE.MeshStandardMaterial({ color: 0x1b0e0a, roughness: 0.42, metalness: 0.08 });
       const rail = new THREE.Mesh(railGeo, railMat);
       rail.rotation.x = Math.PI / 2;
       rail.scale.set(1.31, 0.82, 1);
-      rail.position.y = 0.22;
+      rail.position.y = 0.23;
       rail.castShadow = true;
       rail.receiveShadow = true;
       tableGroup.add(rail);
 
-      // Brass accent trim ring
-      const trimGeo = new THREE.TorusGeometry(4.53, 0.045, 12, 72);
-      const trimMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.3, metalness: 0.85 });
-      const trim = new THREE.Mesh(trimGeo, trimMat);
-      trim.rotation.x = Math.PI / 2;
-      trim.scale.set(1.32, 0.82, 1);
-      trim.position.y = 0.19;
-      tableGroup.add(trim);
+      // Brushed brass inner & outer trim rings
+      const trimMat = new THREE.MeshStandardMaterial({ color: 0xd4af37, roughness: 0.28, metalness: 0.88 });
+      const innerTrim = new THREE.Mesh(new THREE.TorusGeometry(4.42, 0.038, 12, 80), trimMat);
+      innerTrim.rotation.x = Math.PI / 2;
+      innerTrim.scale.set(1.32, 0.82, 1);
+      innerTrim.position.y = 0.16;
+      tableGroup.add(innerTrim);
 
-      // 4 Seat cushion indicators around the rail
-      const seatGeo = new THREE.BoxGeometry(1.4, 0.12, 0.48);
-      const seatMat = new THREE.MeshStandardMaterial({ color: 0x16222f, roughness: 0.5, metalness: 0.3 });
+      const outerTrim = new THREE.Mesh(new THREE.TorusGeometry(4.62, 0.03, 12, 80), trimMat);
+      outerTrim.rotation.x = Math.PI / 2;
+      outerTrim.scale.set(1.32, 0.82, 1);
+      outerTrim.position.y = 0.15;
+      tableGroup.add(outerTrim);
+
+      // 4 Brass Cup Holders embedded on the wood racetrack
+      const cupRimGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.05, 24);
+      const cupWellGeo = new THREE.CylinderGeometry(0.15, 0.14, 0.06, 20);
+      const cupWellMat = new THREE.MeshStandardMaterial({ color: 0x090d12, roughness: 0.7, metalness: 0.4 });
+      const cupOffsets = [
+        [2.15, 3.22], [-5.55, 1.35], [-2.15, -3.18], [5.55, -1.35]
+      ];
+      cupOffsets.forEach(([cx, cz]) => {
+        const rim = new THREE.Mesh(cupRimGeo, trimMat);
+        rim.position.set(cx, 0.13, cz);
+        const well = new THREE.Mesh(cupWellGeo, cupWellMat);
+        well.position.set(cx, 0.135, cz);
+        tableGroup.add(rim, well);
+      });
+
+      // 4 Refined Leather Seat Bolsters on the rail
+      const seatGeo = new THREE.BoxGeometry(1.35, 0.11, 0.42);
+      const seatMat = new THREE.MeshStandardMaterial({ color: 0x111923, roughness: 0.45, metalness: 0.2 });
+      const plateGeo = new THREE.BoxGeometry(1.08, 0.03, 0.12);
       SEAT_WORLD.forEach((s) => {
         const m = new THREE.Mesh(seatGeo, seatMat);
-        m.position.set(s.pos.x * 0.94, 0.42, s.pos.z * 0.94);
+        m.position.set(s.pos.x * 0.99, 0.48, s.pos.z * 0.99);
         m.rotation.y = s.rotY;
-        tableGroup.add(m);
+        m.castShadow = true;
+        const p = new THREE.Mesh(plateGeo, trimMat);
+        p.position.set(s.pos.x * 0.95, 0.53, s.pos.z * 0.95);
+        p.rotation.y = s.rotY;
+        tableGroup.add(m, p);
       });
 
       // Dealer Puck ("D")
@@ -1191,9 +1236,9 @@
 
     function createCardMesh(card, faceUp = false) {
       const geo = new THREE.BoxGeometry(0.84, 0.018, 1.18);
-      const sideMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.5 });
-      const frontMat = new THREE.MeshStandardMaterial({ map: makeCardFrontTexture(card), roughness: 0.35, metalness: 0.04 });
-      const backMat = new THREE.MeshStandardMaterial({ map: makeCardBackTexture(), roughness: 0.4, metalness: 0.05 });
+      const sideMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
+      const frontMat = new THREE.MeshStandardMaterial({ map: makeCardFrontTexture(card), roughness: 0.74, metalness: 0.02 });
+      const backMat = new THREE.MeshStandardMaterial({ map: makeCardBackTexture(), roughness: 0.58, metalness: 0.04 });
       // BoxGeometry material order: +x, -x, +y (top), -y (bottom), +z, -z
       const mesh = new THREE.Mesh(geo, [sideMat, sideMat, frontMat, backMat, sideMat, sideMat]);
       mesh.castShadow = true;
@@ -1248,18 +1293,18 @@
           camTargetLook.z + Math.cos(userYawOffset) * horiz
         );
       } else {
-        // Dynamically pull camera back on portrait mobile so all 4 seats stay 100% visible
+        // Closer default framing so player hole cards & community cards are crisp and clear
         userPitchOffset = Math.max(-0.36, Math.min(0.42, userPitchOffset));
-        const portraitFactor = aspect < 1.0 ? (1.0 / Math.max(0.48, aspect)) : 1.0;
-        const baseY = 9.4 + (portraitFactor - 1) * 5.2;
-        const baseZ = 9.6 + (portraitFactor - 1) * 4.8;
+        const portraitFactor = aspect < 1.0 ? (1.0 / Math.max(0.50, aspect)) : 1.0;
+        const baseY = 7.4 + (portraitFactor - 1) * 4.6;
+        const baseZ = 7.6 + (portraitFactor - 1) * 4.4;
         const baseDist = Math.hypot(baseY, baseZ) * userZoom;
-        const clampedDist = Math.max(7.2, Math.min(27, baseDist));
+        const clampedDist = Math.max(6.2, Math.min(26, baseDist));
         const basePolar = Math.atan2(baseZ, baseY); // angle from +Y axis
         const polar = Math.max(0.28, Math.min(1.18, basePolar + userPitchOffset));
         const horiz = Math.sin(polar) * clampedDist;
         const y = Math.cos(polar) * clampedDist;
-        camTargetLook.set(userPanX, 0.1, 0.45 + userPanZ);
+        camTargetLook.set(userPanX, 0.12, 0.34 + userPanZ);
         camTargetPos.set(
           camTargetLook.x + Math.sin(userYawOffset) * horiz,
           Math.max(2.8, y),
@@ -1302,24 +1347,31 @@
       renderer.setSize(window.innerWidth, window.innerHeight);
       renderer.shadowMap.enabled = true;
       renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 0.98;
+      if (THREE.sRGBEncoding) renderer.outputEncoding = THREE.sRGBEncoding;
       container.appendChild(renderer.domElement);
 
-      // Lighting
-      const amb = new THREE.AmbientLight(0xdbeafe, 0.52);
+      // Dramatic Casino Chiaroscuro Lighting
+      const amb = new THREE.AmbientLight(0x94a3b8, 0.28);
       scene.add(amb);
 
-      const mainSpot = new THREE.SpotLight(0xfffbeb, 1.35, 32, Math.PI / 3.2, 0.45, 1.1);
-      mainSpot.position.set(0, 14, 2);
+      const hemi = new THREE.HemisphereLight(0xdbeafe, 0x09120e, 0.22);
+      scene.add(hemi);
+
+      const mainSpot = new THREE.SpotLight(0xffe8c4, 1.35, 30, Math.PI / 3.4, 0.68, 1.25);
+      mainSpot.position.set(0, 13.5, 1.8);
       mainSpot.castShadow = true;
       mainSpot.shadow.mapSize.set(1024, 1024);
+      mainSpot.shadow.bias = -0.0005;
       scene.add(mainSpot);
 
-      const rimLight1 = new THREE.PointLight(0x38bdf8, 0.45, 22);
-      rimLight1.position.set(-8, 5, -6);
+      const rimLight1 = new THREE.PointLight(0x38bdf8, 0.42, 22);
+      rimLight1.position.set(-8.5, 4.5, -6.5);
       scene.add(rimLight1);
 
-      const rimLight2 = new THREE.PointLight(0xf59e0b, 0.35, 22);
-      rimLight2.position.set(8, 5, 6);
+      const rimLight2 = new THREE.PointLight(0xd97706, 0.30, 22);
+      rimLight2.position.set(8.5, 4.2, 6.0);
       scene.add(rimLight2);
 
       cardsGroup = new THREE.Group();
@@ -1545,11 +1597,12 @@
       const spread = cardIdx === 0 ? -0.46 : 0.46;
       const rightVec = new THREE.Vector3(Math.cos(seat.rotY), 0, -Math.sin(seat.rotY));
       const targetPos = seat.cardBase.clone().addScaledVector(rightVec, spread);
-      targetPos.y = 0.22 + cardIdx * 0.015;
+      const isTiltedHuman = faceUp && seatIdx === 0;
+      // Elevate tilted human cards so their lower edge stays cleanly above the felt (zero clipping)
+      targetPos.y = (isTiltedHuman ? 0.36 : 0.21) + cardIdx * 0.016;
 
-      // Human cards tilt slightly toward camera for clear readability
       const targetRot = new THREE.Euler(
-        faceUp && seatIdx === 0 ? 0.34 : 0,
+        isTiltedHuman ? 0.25 : 0,
         seat.rotY + (cardIdx === 0 ? 0.06 : -0.06),
         faceUp ? 0 : Math.PI
       );
@@ -1605,7 +1658,7 @@
 
     function moveDealerPuck(seatIdx) {
       const seat = SEAT_WORLD[seatIdx];
-      const target = seat.betPos.clone().lerp(seat.chipPos, 0.55);
+      const target = seat.betPos.clone().lerp(seat.chipPos, 0.80);
       target.y = 0.19;
       animateObj(dealerPuck, target, new THREE.Euler(0, 0, 0), 0.4, 0, 0.25);
     }
@@ -2323,6 +2376,27 @@
     let isPreviewLobby = false;
     let isHost = false;
     let myServerSeat = 0;
+
+    function getDeviceToken() {
+      try {
+        let tk = localStorage.getItem('poker3d_device_token');
+        if (!tk) {
+          tk = 'dev_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+          localStorage.setItem('poker3d_device_token', tk);
+        }
+        return tk;
+      } catch (_) {
+        return 'dev_' + Math.random().toString(36).slice(2, 12);
+      }
+    }
+
+    function saveNickname(name) {
+      try { if (name) localStorage.setItem('poker3d_nickname', name); } catch (_) {}
+    }
+
+    function loadNickname() {
+      try { return localStorage.getItem('poker3d_nickname') || ''; } catch (_) { return ''; }
+    }
     let lastHandNumber = 0;
     let lastCommunityCount = 0;
     let lastPhase = 'lobby';
@@ -2408,9 +2482,10 @@
         return;
       }
 
+      saveNickname(cleanName);
       ws.addEventListener('open', () => {
         isLive = true;
-        ws.send(JSON.stringify({ type: 'join', name: cleanName, avatar: '😎' }));
+        ws.send(JSON.stringify({ type: 'join', name: cleanName, avatar: '😎', playerToken: getDeviceToken() }));
         try {
           const url = new URL(window.location.href);
           url.searchParams.set('room', cleanCode);
@@ -2573,6 +2648,8 @@
       startMatch: (chips) => send({ type: 'start_match', startingChips: chips }),
       sendAction: (action) => send({ type: 'action', action }),
       nextHand: () => send({ type: 'next_hand' }),
+      loadNickname,
+      saveNickname,
       copyInvite: () => copyText(getInviteUrl()).then(() => showBanner(`已复制邀请链接（房号 ${roomId}）`, '📋', 2000))
     };
   })();
@@ -2694,6 +2771,12 @@
         startNewHand();
       }
     });
+
+    // Restore saved nickname on this device
+    const mpNameInput = document.getElementById('input-mp-name');
+    const savedNick = OnlineRoom.loadNickname();
+    if (savedNick) mpNameInput.value = savedNick;
+    mpNameInput.addEventListener('change', () => OnlineRoom.saveNickname(mpNameInput.value.trim()));
 
     // Auto-detect ?room=XXXX invite link parameter
     try {
