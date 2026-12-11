@@ -127,7 +127,7 @@ class PokerRoom {
   makeEmptySeat(id) {
     const prof = AI_PROFILES[id % AI_PROFILES.length];
     return {
-      id, connId: null, isAI: true,
+      id, connId: null, playerToken: null, savedName: prof.name, disconnected: false, isAI: true,
       name: prof.name, avatar: prof.avatar, profile: prof,
       chips: this.startingChips, hole: [], roundBet: 0, totalBet: 0,
       folded: false, allIn: false, busted: false, acted: false, lastAction: ''
@@ -135,6 +135,7 @@ class PokerRoom {
   }
 
   addClient(connId, ws) {
+    clearTimeout(this.cleanupTimer);
     this.clients.set(connId, ws);
     this.sendStateTo(connId, ws);
   }
@@ -143,24 +144,28 @@ class PokerRoom {
     this.clients.delete(connId);
     const seat = this.seats.find(s => s.connId === connId);
     if (seat) {
-      if (this.phase === 'lobby') {
-        this.seats[seat.id] = this.makeEmptySeat(seat.id);
-      } else {
-        seat.connId = null;
-        seat.isAI = true;
-        seat.name = `${seat.name} (托管)`;
-        seat.profile = AI_PROFILES[seat.id % AI_PROFILES.length];
-        if (this.phase === 'betting' && this.activeIndex === seat.id) this.scheduleAI();
+      // Preserve playerToken and chips so the same device can reclaim its exact seat
+      seat.connId = null;
+      seat.disconnected = true;
+      seat.isAI = true;
+      seat.name = `${seat.savedName} (离线)`;
+      seat.profile = AI_PROFILES[seat.id % AI_PROFILES.length];
+      if (this.phase === 'betting' && this.activeIndex === seat.id) {
+        this.scheduleAI();
       }
       if (this.hostConnId === connId) {
-        const nextHuman = this.seats.find(s => s.connId);
+        const nextHuman = this.seats.find(s => s.connId && !s.disconnected);
         this.hostConnId = nextHuman ? nextHuman.connId : null;
       }
       this.broadcastState();
     }
+    // Keep room state alive for 10 minutes after last disconnect so accidental exits can rejoin without losing chips
     if (this.clients.size === 0) {
       clearTimeout(this.aiTimer);
-      rooms.delete(this.roomId);
+      clearTimeout(this.cleanupTimer);
+      this.cleanupTimer = setTimeout(() => {
+        if (this.clients.size === 0) rooms.delete(this.roomId);
+      }, 10 * 60 * 1000);
     }
   }
 
@@ -171,20 +176,51 @@ class PokerRoom {
     if (msg.type === 'join') {
       const name = String(msg.name || '玩家').trim().slice(0, 12) || '玩家';
       const avatar = String(msg.avatar || '😎').slice(0, 4);
-      let seat = this.seats.find(s => s.connId === connId);
-      if (!seat) {
-        seat = this.seats.find(s => s.isAI && !s.connId);
-        if (!seat) {
-          ws.send(JSON.stringify({ type: 'error', message: '房间已满（4/4）' }));
-          return;
+      const token = String(msg.playerToken || '').trim().slice(0, 64) || connId;
+
+      // 1. Check if this exact device (playerToken) already owns a seat (rejoin without resetting chips!)
+      let seat = this.seats.find(s => s.playerToken === token);
+      if (seat) {
+        if (seat.connId && seat.connId !== connId && this.clients.has(seat.connId)) {
+          // Same device reopened in a new tab -> cleanly hand over socket
+          const oldWs = this.clients.get(seat.connId);
+          this.clients.delete(seat.connId);
+          try { oldWs.close(); } catch (_) {}
         }
+        const wasOffline = seat.disconnected;
         seat.connId = connId;
+        seat.disconnected = false;
         seat.isAI = false;
+        seat.savedName = name;
         seat.name = name;
         seat.avatar = avatar;
-        seat.chips = this.startingChips;
         if (!this.hostConnId) this.hostConnId = connId;
+        this.pushLog(`${seat.avatar} ${seat.name} ${wasOffline ? '重连回到牌桌（保留筹码 ' + seat.chips + '）' : '已就座'}`);
+        this.broadcastState();
+        return;
       }
+
+      // 2. Different device (even with identical nickname!) -> never kick/overwrite others; take an open AI seat
+      seat = this.seats.find(s => !s.playerToken && s.isAI && !s.connId);
+      if (!seat) {
+        // Fallback: take a disconnected seat only if room is in lobby
+        if (this.phase === 'lobby') {
+          seat = this.seats.find(s => s.disconnected);
+        }
+      }
+      if (!seat) {
+        ws.send(JSON.stringify({ type: 'error', message: '房间已满（4/4）' }));
+        return;
+      }
+      seat.connId = connId;
+      seat.playerToken = token;
+      seat.disconnected = false;
+      seat.isAI = false;
+      seat.savedName = name;
+      seat.name = name;
+      seat.avatar = avatar;
+      seat.chips = this.startingChips;
+      if (!this.hostConnId) this.hostConnId = connId;
       this.pushLog(`${seat.avatar} ${seat.name} 加入了房间（座位 ${seat.id + 1}）`);
       this.broadcastState();
     } else if (msg.type === 'start_match') {
