@@ -103,11 +103,15 @@
   <!-- 3D Scene Container -->
   <div id="canvas-container"></div>
 
-  <!-- 2D Projected Seat Badges (4 seats) -->
+  <!-- 2D Projected Seat Badges (up to 8 seats) -->
   <div id="seat-hud-0" class="seat-hud hidden"></div>
   <div id="seat-hud-1" class="seat-hud hidden"></div>
   <div id="seat-hud-2" class="seat-hud hidden"></div>
   <div id="seat-hud-3" class="seat-hud hidden"></div>
+  <div id="seat-hud-4" class="seat-hud hidden"></div>
+  <div id="seat-hud-5" class="seat-hud hidden"></div>
+  <div id="seat-hud-6" class="seat-hud hidden"></div>
+  <div id="seat-hud-7" class="seat-hud hidden"></div>
 
   <!-- Top Compact HUD Bar -->
   <header class="fixed top-0 left-0 right-0 z-20 px-2.5 py-2 sm:px-4 sm:py-2.5 flex items-center justify-between gap-2 pointer-events-none">
@@ -289,7 +293,7 @@
         </h1>
         <button id="btn-close-setup" class="hidden text-slate-400 hover:text-white text-sm px-2 py-1 rounded-lg bg-white/10">返回牌桌 ✕</button>
       </div>
-      <p class="text-xs text-slate-400 mb-3">4人桌 3D 自动洗牌 · 支持单机打智能AI 或 房间号邀请好友联机</p>
+      <p class="text-xs text-slate-400 mb-3">3D 自动洗牌 · 单机4人AI桌 / 联机3～8人纯真人房</p>
 
       <!-- Mode Switch Tabs -->
       <div class="grid grid-cols-2 gap-1.5 bg-white/5 p-1 rounded-2xl mb-4 border border-white/10">
@@ -316,7 +320,7 @@
             </div>
           </div>
           <p class="text-[11px] text-slate-400 leading-relaxed">
-            支持 2～4 位好友同桌，未满座位由智能 AI 自动补齐；服务端独立洗牌，底牌仅本人可见。
+            支持 <b>3～8 位真人好友</b> 同桌（不满 8 人也可随时开局，<b>不带人机</b>）；服务端独立洗牌，底牌仅本人可见。
           </p>
         </div>
 
@@ -332,7 +336,7 @@
             </button>
           </div>
           <div id="lobby-env-notice" class="hidden text-[11px] leading-relaxed text-amber-200 bg-amber-500/15 border border-amber-400/30 rounded-xl p-2.5">
-            当前为纯网页预览环境，尚未连接联机后端。请部署到 Render.com 或本地启动 <code>npm start</code> 后使用 6 位数字房号联机。
+            当前为纯网页预览环境，尚未连接联机后端。请部署到 Render.com 或本地启动 <code>npm start</code> 后使用 6 位数字房号联机（3～8 人纯真人，无 AI）。
           </div>
           <div id="lobby-seats-list" class="grid grid-cols-2 gap-2 text-xs"></div>
           <div class="flex gap-2">
@@ -803,14 +807,27 @@
     let lastTapPos = null;
     let pointerMovedDist = 0;
 
-    // 4 seat positions in 3D world space:
-    // 0 = Human (Bottom/South), 1 = Left (West), 2 = Top (North), 3 = Right (East)
-    const SEAT_WORLD = [
+    // 4-seat (solo) & 8-seat (online 3-8 humans) elliptical world positions
+    const SEAT_WORLD_4 = [
       { pos: new THREE.Vector3(0, 0.35, 3.92), cardBase: new THREE.Vector3(0, 0.25, 2.56), chipPos: new THREE.Vector3(-1.82, 0.22, 2.55), betPos: new THREE.Vector3(0, 0.22, 1.72), hudPos: new THREE.Vector3(0, 0.6, 4.45), rotY: 0 },
       { pos: new THREE.Vector3(-5.85, 0.35, 0.0), cardBase: new THREE.Vector3(-4.05, 0.25, 0.0), chipPos: new THREE.Vector3(-3.9, 0.22, 1.35), betPos: new THREE.Vector3(-2.45, 0.22, 0.0), hudPos: new THREE.Vector3(-5.35, 0.8, 0.0), rotY: Math.PI / 2 },
       { pos: new THREE.Vector3(0, 0.35, -3.75), cardBase: new THREE.Vector3(0, 0.25, -2.55), chipPos: new THREE.Vector3(1.65, 0.22, -2.45), betPos: new THREE.Vector3(0, 0.22, -1.62), hudPos: new THREE.Vector3(0, 0.85, -3.75), rotY: Math.PI },
       { pos: new THREE.Vector3(5.85, 0.35, 0.0), cardBase: new THREE.Vector3(4.05, 0.25, 0.0), chipPos: new THREE.Vector3(3.9, 0.22, -1.35), betPos: new THREE.Vector3(2.45, 0.22, 0.0), hudPos: new THREE.Vector3(5.35, 0.8, 0.0), rotY: -Math.PI / 2 }
     ];
+    const SEAT_WORLD_8 = [
+      { pos: new THREE.Vector3(0, 0.35, 3.92), cardBase: new THREE.Vector3(0, 0.25, 2.56), chipPos: new THREE.Vector3(-1.82, 0.22, 2.55), betPos: new THREE.Vector3(0, 0.22, 1.72), hudPos: new THREE.Vector3(0, 0.6, 4.45), rotY: 0 },
+      { pos: new THREE.Vector3(-4.25, 0.35, 2.85), cardBase: new THREE.Vector3(-2.95, 0.25, 1.85), chipPos: new THREE.Vector3(-3.3, 0.22, 2.15), betPos: new THREE.Vector3(-2.1, 0.22, 1.35), hudPos: new THREE.Vector3(-4.45, 0.72, 3.05), rotY: Math.PI * 0.25 },
+      { pos: new THREE.Vector3(-5.85, 0.35, 0.0), cardBase: new THREE.Vector3(-4.05, 0.25, 0.0), chipPos: new THREE.Vector3(-3.9, 0.22, 1.15), betPos: new THREE.Vector3(-2.55, 0.22, 0.0), hudPos: new THREE.Vector3(-5.55, 0.8, 0.0), rotY: Math.PI / 2 },
+      { pos: new THREE.Vector3(-4.25, 0.35, -2.75), cardBase: new THREE.Vector3(-2.95, 0.25, -1.80), chipPos: new THREE.Vector3(-2.1, 0.22, -2.35), betPos: new THREE.Vector3(-2.05, 0.22, -1.30), hudPos: new THREE.Vector3(-4.45, 0.85, -2.95), rotY: Math.PI * 0.75 },
+      { pos: new THREE.Vector3(0, 0.35, -3.75), cardBase: new THREE.Vector3(0, 0.25, -2.55), chipPos: new THREE.Vector3(1.55, 0.22, -2.45), betPos: new THREE.Vector3(0, 0.22, -1.62), hudPos: new THREE.Vector3(0, 0.85, -3.85), rotY: Math.PI },
+      { pos: new THREE.Vector3(4.25, 0.35, -2.75), cardBase: new THREE.Vector3(2.95, 0.25, -1.80), chipPos: new THREE.Vector3(3.3, 0.22, -2.10), betPos: new THREE.Vector3(2.05, 0.22, -1.30), hudPos: new THREE.Vector3(4.45, 0.85, -2.95), rotY: -Math.PI * 0.75 },
+      { pos: new THREE.Vector3(5.85, 0.35, 0.0), cardBase: new THREE.Vector3(4.05, 0.25, 0.0), chipPos: new THREE.Vector3(3.9, 0.22, -1.15), betPos: new THREE.Vector3(2.55, 0.22, 0.0), hudPos: new THREE.Vector3(5.55, 0.8, 0.0), rotY: -Math.PI / 2 },
+      { pos: new THREE.Vector3(4.25, 0.35, 2.85), cardBase: new THREE.Vector3(2.95, 0.25, 1.85), chipPos: new THREE.Vector3(2.1, 0.22, 2.40), betPos: new THREE.Vector3(2.1, 0.22, 1.35), hudPos: new THREE.Vector3(4.45, 0.72, 3.05), rotY: -Math.PI * 0.25 }
+    ];
+    let SEAT_WORLD = SEAT_WORLD_4;
+    function setSeatLayout(count) {
+      SEAT_WORLD = count > 4 ? SEAT_WORLD_8 : SEAT_WORLD_4;
+    }
 
     function makeFeltTexture() {
       const c = document.createElement('canvas');
@@ -1166,12 +1183,13 @@
       outerTrim.position.y = 0.15;
       tableGroup.add(outerTrim);
 
-      // 4 Brass Cup Holders embedded on the wood racetrack
-      const cupRimGeo = new THREE.CylinderGeometry(0.19, 0.19, 0.05, 24);
-      const cupWellGeo = new THREE.CylinderGeometry(0.15, 0.14, 0.06, 20);
+      // 8 Brass Cup Holders embedded around the mahogany racetrack
+      const cupRimGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.05, 24);
+      const cupWellGeo = new THREE.CylinderGeometry(0.14, 0.13, 0.06, 20);
       const cupWellMat = new THREE.MeshStandardMaterial({ color: 0x090d12, roughness: 0.7, metalness: 0.4 });
       const cupOffsets = [
-        [2.15, 3.22], [-5.55, 1.35], [-2.15, -3.18], [5.55, -1.35]
+        [2.05, 3.25], [-2.05, 3.25], [-5.55, 1.35], [-5.55, -1.35],
+        [-2.05, -3.22], [2.05, -3.22], [5.55, -1.35], [5.55, 1.35]
       ];
       cupOffsets.forEach(([cx, cz]) => {
         const rim = new THREE.Mesh(cupRimGeo, trimMat);
@@ -1534,9 +1552,9 @@
     function updateProjectedHUDs() {
       const w = window.innerWidth;
       const h = window.innerHeight;
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 8; i++) {
         const el = document.getElementById(`seat-hud-${i}`);
-        if (!el || el.classList.contains('hidden')) continue;
+        if (!el || el.classList.contains('hidden') || !SEAT_WORLD[i]) continue;
         const v = SEAT_WORLD[i].hudPos.clone();
         v.project(camera);
         let x = (v.x * 0.5 + 0.5) * w;
@@ -1696,6 +1714,7 @@
       toggleCameraMode,
       resetCameraView,
       zoomBy,
+      setSeatLayout,
       clearTableCardsAndPotChips
     };
   })();
@@ -2217,8 +2236,17 @@
     document.getElementById('hud-blinds').textContent = `${Game.smallBlind}/${Game.bigBlind}`;
     document.getElementById('hud-hand-num').textContent = Game.handNumber;
 
+    for (let h = 0; h < 8; h++) {
+      const node = document.getElementById(`seat-hud-${h}`);
+      if (node && (!Game.players[h] || Game.players[h].occupied === false)) {
+        node.classList.add('hidden');
+      }
+    }
+
     Game.players.forEach((p, idx) => {
       const el = document.getElementById(`seat-hud-${idx}`);
+      if (!el) return;
+      if (p.occupied === false) { el.classList.add('hidden'); return; }
       el.classList.remove('hidden', 'active-turn', 'folded', 'busted');
       if (Game.activeIndex === idx && Game.phase === 'betting') el.classList.add('active-turn');
       if (p.folded && !p.busted) el.classList.add('folded');
@@ -2428,13 +2456,19 @@
 
     function renderLobbySeats(seats, mySeatId) {
       const box = document.getElementById('lobby-seats-list');
-      box.innerHTML = seats.map((s, idx) => {
+      const occupiedCount = seats.filter(s => s.occupied !== false).length;
+      const summary = `<div class="col-span-2 flex items-center justify-between text-[11px] px-1 pb-0.5">
+        <span class="text-slate-300">已入座 <b class="text-amber-300">${occupiedCount}/8</b> 人</span>
+        <span class="${occupiedCount >= 3 ? 'text-emerald-300' : 'text-amber-200'}">${occupiedCount >= 3 ? '可随时开局（无AI）' : `还差 ${3 - occupiedCount} 人可开局`}</span>
+      </div>`;
+      box.innerHTML = summary + seats.map((s) => {
         const isMe = s.id === mySeatId;
+        const isOcc = s.occupied !== false;
         const badge = isMe ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/30 text-amber-200">你</span>'
-          : (s.isAI ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-white/10 text-slate-400">AI补位</span>'
-          : '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-300">好友</span>');
-        return `<div class="bg-white/5 border ${isMe ? 'border-amber-400/50' : 'border-white/10'} rounded-xl p-2 flex items-center justify-between gap-1">
-          <span class="truncate font-semibold text-slate-100">${s.avatar} ${s.name}</span>
+          : (isOcc ? '<span class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/25 text-emerald-300">真人</span>'
+          : '<span class="text-[10px] px-1.5 py-0.5 rounded bg-white/5 text-slate-500">空位</span>');
+        return `<div class="bg-white/5 border ${isMe ? 'border-amber-400/50' : (isOcc ? 'border-white/15' : 'border-dashed border-white/10 opacity-65')} rounded-xl px-2 py-1.5 flex items-center justify-between gap-1">
+          <span class="truncate font-semibold ${isOcc ? 'text-slate-100' : 'text-slate-500'}">${isOcc ? s.avatar : '💺'} ${isOcc ? s.name : `座位 ${s.id + 1}`}</span>
           ${badge}
         </div>`;
       }).join('');
@@ -2463,10 +2497,8 @@
         myServerSeat = 0;
         openLobbyUI(cleanCode, true);
         renderLobbySeats([
-          { id: 0, name: cleanName, avatar: '😎', isAI: false },
-          { id: 1, name: '阿杰', avatar: '🕶️', isAI: true },
-          { id: 2, name: '林薇', avatar: '🦊', isAI: true },
-          { id: 3, name: '老陈', avatar: '🎩', isAI: true }
+          { id: 0, occupied: true, name: cleanName, avatar: '😎', isAI: false },
+          ...Array.from({ length: 7 }, (_, i) => ({ id: i + 1, occupied: false, name: `空位 ${i + 2}`, avatar: '💺', isAI: false }))
         ], 0);
         showBanner(`房间 ${cleanCode} 已创建（预览模式）`, '👥', 1800);
         return;
@@ -2515,13 +2547,20 @@
       isHost = !!st.isHost;
       myServerSeat = st.mySeatId >= 0 ? st.mySeatId : 0;
 
+      const seatCount = st.maxSeats || st.seats.length || 8;
+      const minPlayers = st.minPlayers || 3;
+      const occupiedCount = st.seats.filter(s => s.occupied !== false).length;
+
       if (st.phase === 'lobby') {
         document.getElementById('modal-setup').classList.remove('hidden');
         renderLobbySeats(st.seats, st.mySeatId);
         const startBtn = document.getElementById('btn-mp-start');
-        startBtn.disabled = !isHost;
-        startBtn.classList.toggle('opacity-50', !isHost);
-        startBtn.textContent = isHost ? '房主开始联机牌局' : '等待房主开始...';
+        const canStart = isHost && occupiedCount >= minPlayers;
+        startBtn.disabled = !canStart;
+        startBtn.classList.toggle('opacity-50', !canStart);
+        startBtn.textContent = !isHost
+          ? '等待房主开始...'
+          : (occupiedCount < minPlayers ? `等待加入 (${occupiedCount}/${minPlayers}人起开)` : `开始 ${occupiedCount} 人真人牌局`);
         return;
       }
 
@@ -2530,12 +2569,14 @@
       document.getElementById('modal-gameover').classList.add('hidden');
       document.getElementById('modal-gameover').classList.remove('flex');
 
+      Scene3D.setSeatLayout(seatCount);
+
       // Rotate server seats so myServerSeat always sits at visual Seat 0 (bottom)
-      const visualPlayers = [0, 1, 2, 3].map(visIdx => {
-        const srvIdx = (myServerSeat + visIdx) % 4;
+      const visualPlayers = Array.from({ length: seatCount }, (_, visIdx) => {
+        const srvIdx = (myServerSeat + visIdx) % seatCount;
         const s = st.seats[srvIdx];
         return {
-          id: visIdx, serverId: s.id, name: s.name, avatar: s.avatar,
+          id: visIdx, serverId: s.id, occupied: s.occupied !== false, name: s.name, avatar: s.avatar,
           isHuman: visIdx === 0 && st.mySeatId >= 0,
           chips: s.chips, hole: (s.hole || []).filter(Boolean),
           hasHiddenCards: Array.isArray(s.hole) && s.hole.length === 2 && !s.hole[0],
@@ -2544,8 +2585,8 @@
         };
       });
 
-      const visDealer = (st.dealerIndex - myServerSeat + 4) % 4;
-      const visActive = st.activeIndex >= 0 ? (st.activeIndex - myServerSeat + 4) % 4 : -1;
+      const visDealer = (st.dealerIndex - myServerSeat + seatCount) % seatCount;
+      const visActive = st.activeIndex >= 0 ? (st.activeIndex - myServerSeat + seatCount) % seatCount : -1;
 
       Game.startingChips = st.startingChips;
       Game.smallBlind = st.smallBlind;
@@ -2792,6 +2833,7 @@
     document.getElementById('btn-start-game').addEventListener('click', () => {
       Sound.unlock();
       OnlineRoom.disconnect();
+      Scene3D.setSeatLayout(4);
       const chips = Math.max(200, Math.min(1000000, Math.round(Number(customInput.value) || 2000)));
       document.getElementById('modal-setup').classList.add('hidden');
       document.getElementById('modal-gameover').classList.add('hidden');
