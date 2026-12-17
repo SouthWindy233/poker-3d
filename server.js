@@ -1,5 +1,5 @@
-// Authoritative 4-Player Texas Hold'em Server (Pure Node.js + ws)
-// Serves public/index.html over HTTP and real-time rooms over WebSocket (/ws?room=XXXX)
+// Authoritative 3-8 Player Texas Hold'em Server (Pure Node.js + ws, NO AI bots)
+// Serves public/index.html over HTTP and real-time rooms over WebSocket (/ws?room=XXXXXX)
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -9,15 +9,12 @@ const { WebSocketServer } = require('ws');
 
 const PORT = Number(process.env.PORT) || 3000;
 const HTML_PATH = path.join(__dirname, 'public', 'index.html');
+const MAX_SEATS = 8;
+const MIN_PLAYERS = 3;
 
 const SUITS = ['s', 'h', 'd', 'c'];
 const RANKS = [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 const HAND_NAMES = ['高牌', '一对', '两对', '三条', '顺子', '同花', '葫芦', '四条', '同花顺', '皇家同花顺'];
-const AI_PROFILES = [
-  { name: '阿杰 (AI)', avatar: '🕶️', style: 'TAG', tightness: 0.54, aggression: 0.72, bluffRate: 0.14 },
-  { name: '林薇 (AI)', avatar: '🦊', style: 'LAG', tightness: 0.38, aggression: 0.85, bluffRate: 0.28 },
-  { name: '老陈 (AI)', avatar: '🎩', style: 'GTO', tightness: 0.48, aggression: 0.58, bluffRate: 0.10 }
-];
 
 function createShuffledDeck() {
   const deck = [];
@@ -77,24 +74,6 @@ function evaluateBestHand(cards) {
   return best;
 }
 
-function preflopStrength(hole) {
-  if (!hole || hole.length < 2) return 0.3;
-  const [c1, c2] = hole[0].r >= hole[1].r ? hole : [hole[1], hole[0]];
-  const baseMap = { 14: 10, 13: 8, 12: 7, 11: 6 };
-  let pts = baseMap[c1.r] || (c1.r / 2);
-  if (c1.r === c2.r) pts = Math.max(5, pts * 2) + (c1.r === 5 ? 1 : 0);
-  else {
-    if (c1.s === c2.s) pts += 2;
-    const gap = c1.r - c2.r;
-    if (gap === 1 && c1.r < 12) pts += 1;
-    else if (gap === 2) pts -= 1;
-    else if (gap === 3) pts -= 2;
-    else if (gap === 4) pts -= 4;
-    else if (gap >= 5) pts -= 5;
-  }
-  return Math.max(0.12, Math.min(0.98, (pts + 2) / 22));
-}
-
 function calcBlinds(chips) {
   const sb = Math.max(5, Math.round((chips * 0.0125) / 5) * 5);
   return { sb, bb: sb * 2 };
@@ -115,22 +94,23 @@ class PokerRoom {
     this.currentBet = 0;
     this.minRaise = 50;
     this.activeIndex = -1;
-    this.phase = 'lobby';
+    this.phase = 'lobby'; // 'lobby' | 'betting' | 'showdown' | 'gameover'
     this.deck = [];
     this.community = [];
     this.banner = '';
     this.log = [];
-    this.seats = [0, 1, 2, 3].map(id => this.makeEmptySeat(id));
-    this.aiTimer = null;
+    this.seats = Array.from({ length: MAX_SEATS }, (_, id) => this.makeEmptySeat(id));
+    this.turnTimer = null;
+    this.cleanupTimer = null;
   }
 
   makeEmptySeat(id) {
-    const prof = AI_PROFILES[id % AI_PROFILES.length];
     return {
-      id, connId: null, playerToken: null, savedName: prof.name, disconnected: false, isAI: true,
-      name: prof.name, avatar: prof.avatar, profile: prof,
+      id, occupied: false, connId: null, playerToken: null,
+      savedName: '', disconnected: false, isAI: false,
+      name: `空位 ${id + 1}`, avatar: '💺',
       chips: this.startingChips, hole: [], roundBet: 0, totalBet: 0,
-      folded: false, allIn: false, busted: false, acted: false, lastAction: ''
+      folded: true, allIn: false, busted: true, acted: false, lastAction: ''
     };
   }
 
@@ -144,24 +124,27 @@ class PokerRoom {
     this.clients.delete(connId);
     const seat = this.seats.find(s => s.connId === connId);
     if (seat) {
-      // Preserve playerToken and chips so the same device can reclaim its exact seat
-      seat.connId = null;
-      seat.disconnected = true;
-      seat.isAI = true;
-      seat.name = `${seat.savedName} (离线)`;
-      seat.profile = AI_PROFILES[seat.id % AI_PROFILES.length];
-      if (this.phase === 'betting' && this.activeIndex === seat.id) {
-        this.scheduleAI();
+      if (this.phase === 'lobby') {
+        // In lobby, free the seat so someone else can join cleanly
+        this.seats[seat.id] = this.makeEmptySeat(seat.id);
+      } else {
+        // Active match: keep playerToken & chips so same device can rejoin without resetting
+        seat.connId = null;
+        seat.disconnected = true;
+        seat.name = `${seat.savedName} (离线)`;
+        if (this.phase === 'betting' && this.activeIndex === seat.id) {
+          this.scheduleDisconnectAutoPass();
+        }
       }
       if (this.hostConnId === connId) {
-        const nextHuman = this.seats.find(s => s.connId && !s.disconnected);
+        const nextHuman = this.seats.find(s => s.occupied && s.connId && !s.disconnected);
         this.hostConnId = nextHuman ? nextHuman.connId : null;
       }
       this.broadcastState();
     }
-    // Keep room state alive for 10 minutes after last disconnect so accidental exits can rejoin without losing chips
+    // Preserve room for 10 minutes after last disconnect so accidental exits can recover chips
     if (this.clients.size === 0) {
-      clearTimeout(this.aiTimer);
+      clearTimeout(this.turnTimer);
       clearTimeout(this.cleanupTimer);
       this.cleanupTimer = setTimeout(() => {
         if (this.clients.size === 0) rooms.delete(this.roomId);
@@ -178,11 +161,10 @@ class PokerRoom {
       const avatar = String(msg.avatar || '😎').slice(0, 4);
       const token = String(msg.playerToken || '').trim().slice(0, 64) || connId;
 
-      // 1. Check if this exact device (playerToken) already owns a seat (rejoin without resetting chips!)
-      let seat = this.seats.find(s => s.playerToken === token);
+      // 1. Reclaim seat for the exact same device (preserves chips & hand)
+      let seat = this.seats.find(s => s.occupied && s.playerToken === token);
       if (seat) {
         if (seat.connId && seat.connId !== connId && this.clients.has(seat.connId)) {
-          // Same device reopened in a new tab -> cleanly hand over socket
           const oldWs = this.clients.get(seat.connId);
           this.clients.delete(seat.connId);
           try { oldWs.close(); } catch (_) {}
@@ -190,28 +172,23 @@ class PokerRoom {
         const wasOffline = seat.disconnected;
         seat.connId = connId;
         seat.disconnected = false;
-        seat.isAI = false;
         seat.savedName = name;
         seat.name = name;
         seat.avatar = avatar;
         if (!this.hostConnId) this.hostConnId = connId;
-        this.pushLog(`${seat.avatar} ${seat.name} ${wasOffline ? '重连回到牌桌（保留筹码 ' + seat.chips + '）' : '已就座'}`);
+        this.pushLog(`${seat.avatar} ${seat.name} ${wasOffline ? `重连回到牌桌（保留筹码 ${seat.chips}）` : '已就座'}`);
         this.broadcastState();
         return;
       }
 
-      // 2. Different device (even with identical nickname!) -> never kick/overwrite others; take an open AI seat
-      seat = this.seats.find(s => !s.playerToken && s.isAI && !s.connId);
+      // 2. Different device (even with identical nickname) -> never overwrite/kick another player
+      seat = this.seats.find(s => !s.occupied);
       if (!seat) {
-        // Fallback: take a disconnected seat only if room is in lobby
-        if (this.phase === 'lobby') {
-          seat = this.seats.find(s => s.disconnected);
-        }
-      }
-      if (!seat) {
-        ws.send(JSON.stringify({ type: 'error', message: '房间已满（4/4）' }));
+        ws.send(JSON.stringify({ type: 'error', message: `房间已满（${MAX_SEATS}/${MAX_SEATS}）` }));
         return;
       }
+      const midGame = this.phase !== 'lobby' && this.phase !== 'gameover';
+      seat.occupied = true;
       seat.connId = connId;
       seat.playerToken = token;
       seat.disconnected = false;
@@ -220,18 +197,40 @@ class PokerRoom {
       seat.name = name;
       seat.avatar = avatar;
       seat.chips = this.startingChips;
+      seat.hole = [];
+      seat.roundBet = 0;
+      seat.totalBet = 0;
+      seat.folded = midGame; // Wait for next hand if joining mid-game
+      seat.allIn = false;
+      seat.busted = false;
+      seat.acted = midGame;
+      seat.lastAction = midGame ? '下局加入' : '';
       if (!this.hostConnId) this.hostConnId = connId;
       this.pushLog(`${seat.avatar} ${seat.name} 加入了房间（座位 ${seat.id + 1}）`);
       this.broadcastState();
     } else if (msg.type === 'start_match') {
       if (connId !== this.hostConnId) return;
+      const seatedCount = this.seats.filter(s => s.occupied).length;
+      if (seatedCount < MIN_PLAYERS) {
+        ws.send(JSON.stringify({ type: 'error', message: `至少需要 ${MIN_PLAYERS} 位玩家才能开局（当前 ${seatedCount}/${MAX_SEATS}）` }));
+        return;
+      }
       const chips = Math.max(200, Math.min(1000000, Math.round(Number(msg.startingChips) || 2000)));
       const { sb, bb } = calcBlinds(chips);
       this.startingChips = chips;
       this.smallBlind = sb;
       this.bigBlind = bb;
       this.handNumber = 0;
-      this.seats.forEach(s => { s.chips = chips; s.busted = false; });
+      this.seats.forEach(s => {
+        if (s.occupied) {
+          s.chips = chips;
+          s.busted = false;
+          s.folded = false;
+        } else {
+          s.busted = true;
+          s.folded = true;
+        }
+      });
       this.startNewHand();
     } else if (msg.type === 'next_hand') {
       if (this.phase !== 'showdown') return;
@@ -240,26 +239,28 @@ class PokerRoom {
       if (this.phase !== 'betting') return;
       const seat = this.seats[this.activeIndex];
       if (!seat || seat.connId !== connId) return;
+      clearTimeout(this.turnTimer);
       this.executeAction(seat, msg.action);
     }
   }
 
   pushLog(text) {
     this.log.unshift(text);
-    if (this.log.length > 40) this.log.pop();
+    if (this.log.length > 50) this.log.pop();
   }
 
   nextActiveSeat(fromIdx) {
-    for (let step = 1; step <= 4; step++) {
-      const idx = (fromIdx + step) % 4;
-      if (!this.seats[idx].busted) return idx;
+    for (let step = 1; step <= MAX_SEATS; step++) {
+      const idx = (fromIdx + step) % MAX_SEATS;
+      const s = this.seats[idx];
+      if (s.occupied && !s.busted) return idx;
     }
     return -1;
   }
 
   startNewHand() {
-    clearTimeout(this.aiTimer);
-    const alive = this.seats.filter(s => !s.busted);
+    clearTimeout(this.turnTimer);
+    const alive = this.seats.filter(s => s.occupied && !s.busted);
     if (alive.length <= 1) {
       this.phase = 'gameover';
       this.banner = alive[0] ? `🏆 ${alive[0].name} 赢得整场胜利！` : '牌局结束';
@@ -278,8 +279,13 @@ class PokerRoom {
     this.dealerIndex = this.nextActiveSeat(this.dealerIndex);
 
     this.seats.forEach(s => {
-      s.hole = s.busted ? [] : [this.deck.pop(), this.deck.pop()];
-      s.roundBet = 0; s.totalBet = 0; s.folded = s.busted; s.allIn = false; s.acted = false; s.lastAction = '';
+      if (s.occupied && !s.busted) {
+        s.hole = [this.deck.pop(), this.deck.pop()];
+        s.roundBet = 0; s.totalBet = 0; s.folded = false; s.allIn = false; s.acted = false; s.lastAction = '';
+      } else {
+        s.hole = [];
+        s.roundBet = 0; s.totalBet = 0; s.folded = true; s.allIn = false; s.acted = true; s.lastAction = '';
+      }
     });
 
     const sbIdx = alive.length === 2 ? this.dealerIndex : this.nextActiveSeat(this.dealerIndex);
@@ -287,8 +293,8 @@ class PokerRoom {
     this.postBlind(this.seats[sbIdx], this.smallBlind, '小盲');
     this.postBlind(this.seats[bbIdx], this.bigBlind, '大盲');
     this.currentBet = Math.max(this.seats[sbIdx].roundBet, this.seats[bbIdx].roundBet);
-    this.banner = `第 ${this.handNumber} 局 · 已洗牌发牌`;
-    this.pushLog(`━━ 第 ${this.handNumber} 局开始 (盲注 ${this.smallBlind}/${this.bigBlind}) ━━`);
+    this.banner = `第 ${this.handNumber} 局 · 已洗牌发牌（${alive.length}人）`;
+    this.pushLog(`━━ 第 ${this.handNumber} 局开始（${alive.length}人，盲注 ${this.smallBlind}/${this.bigBlind}）━━`);
 
     const firstToAct = alive.length === 2 ? sbIdx : this.nextActiveSeat(bbIdx);
     this.promptNextPlayer(firstToAct);
@@ -302,16 +308,16 @@ class PokerRoom {
   }
 
   findNextActor(startIdx) {
-    for (let i = 0; i < 4; i++) {
-      const idx = (startIdx + i) % 4;
+    for (let i = 0; i < MAX_SEATS; i++) {
+      const idx = (startIdx + i) % MAX_SEATS;
       const s = this.seats[idx];
-      if (!s.busted && !s.folded && !s.allIn && (!s.acted || s.roundBet < this.currentBet)) return idx;
+      if (s.occupied && !s.busted && !s.folded && !s.allIn && (!s.acted || s.roundBet < this.currentBet)) return idx;
     }
     return -1;
   }
 
   promptNextPlayer(candidateIdx) {
-    const contenders = this.seats.filter(s => !s.busted && !s.folded);
+    const contenders = this.seats.filter(s => s.occupied && !s.busted && !s.folded);
     if (contenders.length === 1) {
       const w = contenders[0];
       w.chips += this.pot;
@@ -331,39 +337,31 @@ class PokerRoom {
 
     this.activeIndex = actorIdx;
     this.broadcastState();
-    if (this.seats[actorIdx].isAI) this.scheduleAI();
+    if (this.seats[actorIdx].disconnected) {
+      this.scheduleDisconnectAutoPass();
+    }
   }
 
-  scheduleAI() {
-    clearTimeout(this.aiTimer);
-    this.aiTimer = setTimeout(() => {
+  // No AI bot: disconnected players only auto-check (if free) or auto-fold so the table never hangs
+  scheduleDisconnectAutoPass() {
+    clearTimeout(this.turnTimer);
+    this.turnTimer = setTimeout(() => {
       if (this.phase !== 'betting') return;
       const seat = this.seats[this.activeIndex];
-      if (!seat || !seat.isAI) return;
+      if (!seat || !seat.disconnected) return;
       const toCall = Math.max(0, this.currentBet - seat.roundBet);
-      const str = this.community.length === 0 ? preflopStrength(seat.hole) : (evaluateBestHand(seat.hole.concat(this.community)).cat / 9) * 0.65 + 0.3;
-      const maxBetTo = seat.roundBet + seat.chips;
-      const minRaiseTo = Math.min(maxBetTo, Math.max(this.currentBet + this.minRaise, this.bigBlind * 2));
-      let act = { type: 'check' };
-      if (toCall > 0) {
-        if (str > 0.78 && seat.chips > toCall) act = { type: 'raise', amount: minRaiseTo };
-        else if (str > 0.38 || toCall <= this.bigBlind) act = toCall >= seat.chips ? { type: 'allin' } : { type: 'call' };
-        else act = { type: 'fold' };
-      } else if (str > 0.68 && seat.chips > this.bigBlind) {
-        act = { type: 'raise', amount: minRaiseTo };
-      }
-      this.executeAction(seat, act);
-    }, 850);
+      this.executeAction(seat, { type: toCall === 0 ? 'check' : 'fold' });
+    }, 1800);
   }
 
   executeAction(seat, action) {
     const toCall = Math.max(0, this.currentBet - seat.roundBet);
     if (action.type === 'fold') {
-      seat.folded = true; seat.acted = true; seat.lastAction = '弃牌';
-      this.pushLog(`${seat.name} 弃牌`);
+      seat.folded = true; seat.acted = true; seat.lastAction = seat.disconnected ? '离线弃牌' : '弃牌';
+      this.pushLog(`${seat.name} ${seat.lastAction}`);
     } else if (action.type === 'check' && toCall === 0) {
-      seat.acted = true; seat.lastAction = '过牌';
-      this.pushLog(`${seat.name} 过牌`);
+      seat.acted = true; seat.lastAction = seat.disconnected ? '离线过牌' : '过牌';
+      this.pushLog(`${seat.name} ${seat.lastAction}`);
     } else if (action.type === 'call') {
       const paid = Math.min(seat.chips, toCall);
       seat.chips -= paid; seat.roundBet += paid; seat.totalBet += paid; this.pot += paid; seat.acted = true;
@@ -376,7 +374,7 @@ class PokerRoom {
       if (target - this.currentBet > this.minRaise) this.minRaise = target - this.currentBet;
       this.currentBet = target;
       seat.chips -= added; seat.roundBet += added; seat.totalBet += added; this.pot += added; seat.acted = true;
-      this.seats.forEach(s => { if (s.id !== seat.id && !s.folded && !s.allIn && !s.busted) s.acted = false; });
+      this.seats.forEach(s => { if (s.occupied && s.id !== seat.id && !s.folded && !s.allIn && !s.busted) s.acted = false; });
       if (seat.chips === 0) { seat.allIn = true; seat.lastAction = `🔥 梭哈 ${seat.roundBet}`; }
       else seat.lastAction = `加注至 ${seat.roundBet}`;
       this.pushLog(`${seat.name} ${seat.lastAction}`);
@@ -386,31 +384,35 @@ class PokerRoom {
       if (nextBet > this.currentBet) {
         if (nextBet - this.currentBet >= this.minRaise) this.minRaise = nextBet - this.currentBet;
         this.currentBet = nextBet;
-        this.seats.forEach(s => { if (s.id !== seat.id && !s.folded && !s.allIn && !s.busted) s.acted = false; });
+        this.seats.forEach(s => { if (s.occupied && s.id !== seat.id && !s.folded && !s.allIn && !s.busted) s.acted = false; });
       }
       seat.chips = 0; seat.roundBet = nextBet; seat.totalBet += added; this.pot += added;
       seat.allIn = true; seat.acted = true; seat.lastAction = `🔥 梭哈 ${nextBet}`;
       this.banner = `🔥 ${seat.name} 梭哈 ALL-IN (${nextBet})！`;
       this.pushLog(this.banner);
     }
-    this.promptNextPlayer((seat.id + 1) % 4);
+    this.promptNextPlayer((seat.id + 1) % MAX_SEATS);
   }
 
   advanceStreet() {
     this.street++;
     this.currentBet = 0;
     this.minRaise = this.bigBlind;
-    this.seats.forEach(s => { s.roundBet = 0; s.acted = false; if (!s.folded && !s.allIn && !s.busted) s.lastAction = ''; });
+    this.seats.forEach(s => {
+      s.roundBet = 0;
+      if (s.occupied && !s.folded && !s.allIn && !s.busted) { s.acted = false; s.lastAction = ''; }
+      else s.acted = true;
+    });
 
     if (this.street === 1) { this.deck.pop(); this.community.push(this.deck.pop(), this.deck.pop(), this.deck.pop()); this.banner = '翻牌圈 (Flop)'; }
     else if (this.street === 2) { this.deck.pop(); this.community.push(this.deck.pop()); this.banner = '转牌圈 (Turn)'; }
     else if (this.street === 3) { this.deck.pop(); this.community.push(this.deck.pop()); this.banner = '河牌圈 (River)'; }
     else { this.runShowdown(); return; }
 
-    const contenders = this.seats.filter(s => !s.busted && !s.folded);
+    const contenders = this.seats.filter(s => s.occupied && !s.busted && !s.folded);
     if (contenders.filter(s => !s.allIn).length <= 1) {
       this.broadcastState();
-      this.aiTimer = setTimeout(() => this.advanceStreet(), 1100);
+      this.turnTimer = setTimeout(() => this.advanceStreet(), 1100);
     } else {
       this.promptNextPlayer(this.nextActiveSeat(this.dealerIndex));
     }
@@ -419,7 +421,7 @@ class PokerRoom {
   runShowdown() {
     this.phase = 'showdown';
     this.activeIndex = -1;
-    const contenders = this.seats.filter(s => !s.busted && !s.folded);
+    const contenders = this.seats.filter(s => s.occupied && !s.busted && !s.folded);
     contenders.forEach(s => { s.evalRes = evaluateBestHand(s.hole.concat(this.community)); s.lastAction = s.evalRes.name; });
 
     const levels = [...new Set(this.seats.filter(s => s.totalBet > 0).map(s => s.totalBet))].sort((a, b) => a - b);
@@ -446,7 +448,7 @@ class PokerRoom {
       parts.push(`${s.name}(${s.evalRes.name}) +${amt}`);
     });
     this.pot = 0;
-    this.seats.forEach(s => { if (s.chips <= 0) { s.chips = 0; s.busted = true; } });
+    this.seats.forEach(s => { if (s.occupied && s.chips <= 0) { s.chips = 0; s.busted = true; } });
     this.banner = `🏆 摊牌: ${parts.join(' | ')}`;
     this.pushLog(this.banner);
     this.broadcastState();
@@ -455,9 +457,13 @@ class PokerRoom {
   sendStateTo(connId, ws) {
     if (ws.readyState !== 1) return;
     const mySeat = this.seats.find(s => s.connId === connId);
+    const humanCount = this.seats.filter(s => s.occupied).length;
     ws.send(JSON.stringify({
       type: 'state',
       roomId: this.roomId,
+      maxSeats: MAX_SEATS,
+      minPlayers: MIN_PLAYERS,
+      humanCount,
       mySeatId: mySeat ? mySeat.id : -1,
       isHost: connId === this.hostConnId,
       phase: this.phase,
@@ -475,10 +481,13 @@ class PokerRoom {
       banner: this.banner,
       log: this.log,
       seats: this.seats.map(s => ({
-        id: s.id, name: s.name, avatar: s.avatar, isAI: s.isAI,
+        id: s.id, occupied: s.occupied, disconnected: s.disconnected,
+        name: s.name, avatar: s.avatar, isAI: false,
         chips: s.chips, roundBet: s.roundBet, totalBet: s.totalBet,
         folded: s.folded, allIn: s.allIn, busted: s.busted, lastAction: s.lastAction,
-        hole: (s.connId === connId || (this.phase === 'showdown' && !s.folded)) ? s.hole : (s.hole.length ? [null, null] : [])
+        hole: (s.connId === connId || (this.phase === 'showdown' && s.occupied && !s.folded))
+          ? s.hole
+          : (s.hole.length ? [null, null] : [])
       }))
     }));
   }
@@ -535,7 +544,7 @@ function getLanIp() {
 server.listen(PORT, '0.0.0.0', () => {
   const ip = getLanIp();
   console.log('\n=================================================');
-  console.log('  ♠ 3D 德州扑克联机服务已启动！');
+  console.log('  ♠ 3D 德州扑克联机服务已启动（3～8人纯真人）');
   console.log(`  本机打开:   http://localhost:${PORT}`);
   console.log(`  同Wi-Fi手机: http://${ip}:${PORT}`);
   console.log('=================================================\n');
